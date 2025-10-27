@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Control de Inventario - Funcional</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<style>
+/* --- (Conservo tus estilos, idéntico a tu archivo original para mantener look) --- */
+body { font-family: 'Segoe UI', sans-serif; display:flex; min-height:100vh; background:#f5f5f5; margin:0; }
+.sidebar { width:250px; background:linear-gradient(135deg,#4CAF50,#66BB6A); padding:20px; display:flex; flex-direction:column; position: fixed; height: 100vh; overflow-y: auto; }
+.sidebar h4 { color:white; margin-bottom:30px; text-align:center; }
+.dropdown { width:100%; margin-bottom:10px; transition: all 0.3s ease; position: relative; }
+.dropdown-toggle { width:100%; background:rgba(255,255,255,0.2); border:none; color:white; padding:12px; border-radius:8px; cursor:pointer; text-align:left; transition: background 0.3s; }
+.dropdown-toggle:hover { background:rgba(255,255,255,0.3); }
+.dropdown-menu { position: absolute; top: 100%; left: 0; z-index: 1000; display:none; flex-direction: column; background: #f5f5f5; border-radius: 8px; padding:8px; margin-top:5px; width: 100%; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+.dropdown-menu.show { display:flex; }
+.dropdown-menu button { width:100%; border:none; padding:8px; border-radius:5px; cursor:pointer; margin-bottom:5px; background:#fff; color:#4CAF50; }
+.dropdown-menu button:hover { background:#e8f5e8; }
+.main-content { flex:1; padding:30px; background:white; margin-left: 250px; }
+#search { border-radius:25px; padding-left:40px; border:2px solid #4CAF50; font-size:18px; }
+.search-container { position:relative; }
+.search-icon { position:absolute; left:15px; top:50%; transform:translateY(-50%); color:#4CAF50; }
+.result-card { border:1px solid #ddd; padding:10px; border-radius:8px; margin-bottom:10px; background:#f9f9f9; }
+.result-card strong { font-size:16px; color:#4CAF50; }
+.result-card div { margin:3px 0; }
+table { width:100%; border-collapse:collapse; margin-top:10px; }
+th, td { border:1px solid #ddd; padding:8px; text-align:left; }
+thead { background:#4CAF50; color:white; }
+.btn-primary { background:#4CAF50; border:none; }
+.btn-primary:hover { background:#45a049; }
+.btn-secondary { background:#6c757d; border:none; }
+.btn-secondary:hover { background:#5a6268; }
+.form-container { max-width: 700px; margin: 0 auto; }
+.alert { margin-top: 20px; }
+</style>
+</head>
+<body>
+<div class="sidebar">
+<h4><i class="fas fa-boxes"></i> Inventario</h4>
+<div class="dropdown">
+  <button class="dropdown-toggle" onclick="toggleDropdown('entrada')"><i class="fas fa-plus-circle"></i> Entrada</button>
+  <div id="entrada-menu" class="dropdown-menu">
+    <button onclick="loadEntradaPage()">Registrar Entrada</button>
+    <button onclick="loadUploadEntradaPage()">Cargar Excel Entrada</button>
+  </div>
+</div>
+<div class="dropdown">
+  <button class="dropdown-toggle" onclick="toggleDropdown('salida')"><i class="fas fa-minus-circle"></i> Salida</button>
+  <div id="salida-menu" class="dropdown-menu">
+    <button onclick="loadSalidaPage()">Registrar Salida</button>
+    <button onclick="loadUploadSalidaPage()">Cargar Excel Salida</button>
+  </div>
+</div>
+<div class="dropdown">
+  <button class="dropdown-toggle" onclick="toggleDropdown('estadisticas')"><i class="fas fa-chart-bar"></i> Estadísticas</button>
+  <div id="estadisticas-menu" class="dropdown-menu"><button onclick="loadEstadisticasPage()">Ver Estadísticas</button></div>
+</div>
+<div class="dropdown"><button class="dropdown-toggle" onclick="loadInventory()"><i class="fas fa-list"></i> Inventario Completo</button></div>
+</div>
+
+<div class="main-content" id="main-content">
+<h1><i class="fas fa-search"></i> Buscador de Productos</h1>
+<div class="search-container mb-4">
+<i class="fas fa-search search-icon"></i>
+<input type="text" id="search" class="form-control" placeholder="Buscar por cualquier dato..." onkeyup="dynamicSearch()">
+</div>
+<div id="results"></div>
+</div>
+
+<script>
+function toggleDropdown(id) {
+  const menu = document.getElementById(id + '-menu');
+  document.querySelectorAll('.dropdown-menu').forEach(m => { 
+    if(m !== menu) m.classList.remove('show'); 
+  });
+  menu.classList.toggle('show');
+}
+
+document.addEventListener('click', function(event) {
+  if(!event.target.closest('.dropdown-toggle') && !event.target.closest('.dropdown-menu')){
+    document.querySelectorAll('.dropdown-menu').forEach(menu => menu.classList.remove('show'));
+  }
+});
+
+function goHome() {
+  document.getElementById('main-content').innerHTML = `
+    <h1><i class="fas fa-search"></i> Buscador de Productos</h1>
+    <div class="search-container mb-4">
+      <i class="fas fa-search search-icon"></i>
+      <input type="text" id="search" class="form-control" placeholder="Buscar por cualquier dato..." onkeyup="dynamicSearch()">
+    </div>
+    <div id="results"></div>`;
+}
+
+function dynamicSearch() {
+  const query = document.getElementById('search').value;
+  if (query.length === 0) {
+    document.getElementById('results').innerHTML = '';
+    return;
+  }
+  fetch(`/api/search?query=${encodeURIComponent(query)}`)
+    .then(r => r.json())
+    .then(data => {
+      const results = document.getElementById('results');
+      if(data.length === 0){
+        results.innerHTML = '<p>No se encontraron resultados.</p>'; 
+        return;
+      }
+      let tableHTML = `
+        <div style="overflow-x: auto;">
+          <table class="table table-striped">
+            <thead>
+              <tr>
+                <th>EAN</th><th>SKU</th><th>Cod. Barras</th><th>Nombre</th>
+                <th>Cajas 1</th><th>Cantidad 1</th><th>Ubicación 1</th>
+                <th>Cajas 2</th><th>Cantidad 2</th><th>Ubicación 2</th><th>Total</th>
+              </tr>
+            </thead><tbody>`;
+      data.forEach(item => {
+        tableHTML += `
+          <tr>
+            <td>${item.EAN || ''}</td>
+            <td>${item.SKU || ''}</td>
+            <td>${item['Codigo de barras'] || ''}</td>
+            <td>${item['Nombre de producto'] || ''}</td>
+            <td>${item['Numero de cajas'] || ''}</td>
+            <td>${item.Cantidad || ''}</td>
+            <td>${item['Ubicación 1'] || ''}</td>
+            <td>${item['Numero de cajas.1'] || ''}</td>
+            <td>${item['Cantidad.1'] || ''}</td>
+            <td>${item['Ubicación 2'] || ''}</td>
+            <td>${item.TOTAL || ''}</td>
+          </tr>`;
+      });
+      tableHTML += `</tbody></table></div>`;
+      results.innerHTML = tableHTML;
+    })
+    .catch(error => {
+      console.error('Error en la búsqueda:', error);
+      document.getElementById('results').innerHTML = '<p>Error al realizar la búsqueda.</p>';
+    });
+}
+
+function loadInventory() {
+  fetch('/api/inventario')
+    .then(r => r.json())
+    .then(data => {
+      const content = document.getElementById('main-content');
+      let tableHTML = `
+        <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+        <h1><i class="fas fa-list"></i> Inventario Completo</h1>
+        <div style="overflow:auto; max-height:70vh;">
+          <table class="table table-striped">
+            <thead>
+              <tr>
+                <th>EAN</th><th>SKU</th><th>Cod. Barras</th><th>Nombre</th>
+                <th>Cajas 1</th><th>Cantidad 1</th><th>Ubicación 1</th>
+                <th>Cajas 2</th><th>Cantidad 2</th><th>Ubicación 2</th><th>Total</th>
+              </tr>
+            </thead><tbody>`;
+      data.forEach(item => {
+        tableHTML += `
+          <tr>
+            <td>${item.EAN || ''}</td>
+            <td>${item.SKU || ''}</td>
+            <td>${item['Codigo de barras'] || ''}</td>
+            <td>${item['Nombre de producto'] || ''}</td>
+            <td>${item['Numero de cajas'] || ''}</td>
+            <td>${item.Cantidad || ''}</td>
+            <td>${item['Ubicación 1'] || ''}</td>
+            <td>${item['Numero de cajas.1'] || ''}</td>
+            <td>${item['Cantidad.1'] || ''}</td>
+            <td>${item['Ubicación 2'] || ''}</td>
+            <td>${item.TOTAL || ''}</td>
+          </tr>`;
+      });
+      tableHTML += `</tbody></table></div>`;
+      content.innerHTML = tableHTML;
+    })
+    .catch(error => {
+      console.error('Error al cargar inventario:', error);
+      document.getElementById('main-content').innerHTML = `
+        <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+        <p>Error al cargar el inventario completo.</p>`;
+    });
+}
+
+// --- Entrada page con autocompletado EAN/SKU/NOMBRE MEJORADO
+function loadEntradaPage() {
+  const content = document.getElementById('main-content');
+  content.innerHTML = `
+    <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+    <div class="form-container">
+      <h1><i class="fas fa-plus-circle"></i> Registrar Entrada de Producto</h1>
+      <form id="entradaForm">
+        <div class="mb-3"><label class="form-label">ID Movimiento</label><input type="text" class="form-control" name="id_movimiento" placeholder="Ingresa el ID del movimiento"></div>
+        <div class="mb-3"><label class="form-label">EAN</label><input id="entrada_ean" type="text" class="form-control" name="ean"></div>
+        <div class="mb-3"><label class="form-label">SKU</label><input id="entrada_sku" type="text" class="form-control" name="sku"></div>
+        <div class="mb-3"><label class="form-label">Nombre del Producto</label><input id="entrada_nombre" type="text" class="form-control" name="nombre"></div>
+        <div class="mb-3"><label class="form-label">Ubicación</label><input id="entrada_ubicacion" type="text" class="form-control" name="ubicacion" required></div>
+        <div class="mb-3"><label class="form-label">Cantidad</label><input id="entrada_cantidad" type="number" class="form-control" name="cantidad" required min="1"></div>
+        <div class="mb-3"><label class="form-label">Número de Cajas</label><input id="entrada_cajas" type="text" class="form-control" name="cajas"></div>
+        <button type="submit" class="btn btn-primary">Registrar Entrada</button>
+      </form>
+      <div id="entradaMessage"></div>
+    </div>
+  `;
+
+  // Variables para controlar el estado
+  let autocompletando = false;
+  
+  // Función para limpiar todos los campos autocompletados
+  function limpiarCamposAutocompletados() {
+    const campos = ['entrada_ean', 'entrada_sku', 'entrada_nombre', 'entrada_ubicacion', 'entrada_cajas'];
+    campos.forEach(id => {
+      const campo = document.getElementById(id);
+      if (campo) campo.value = '';
+    });
+  }
+  
+  // Función para limpiar solo los campos de datos del producto
+  function limpiarDatosProducto() {
+    const campos = ['entrada_ubicacion', 'entrada_cajas'];
+    campos.forEach(id => {
+      const campo = document.getElementById(id);
+      if (campo) campo.value = '';
+    });
+  }
+  
+  // Función principal de autocompletado
+  function configurarAutocompletado(campoId) {
+    const campo = document.getElementById(campoId);
+    
+    campo.addEventListener('input', function() {
+      // Cuando el usuario empiece a escribir, limpiar los otros campos relacionados
+      if (!autocompletando && this.value.trim() !== '') {
+        if (campoId === 'entrada_ean') {
+          document.getElementById('entrada_sku').value = '';
+          document.getElementById('entrada_nombre').value = '';
+        } else if (campoId === 'entrada_sku') {
+          document.getElementById('entrada_ean').value = '';
+          document.getElementById('entrada_nombre').value = '';
+        } else if (campoId === 'entrada_nombre') {
+          document.getElementById('entrada_ean').value = '';
+          document.getElementById('entrada_sku').value = '';
+        }
+        limpiarDatosProducto();
+      }
+    });
+    
+    campo.addEventListener('blur', function() {
+      const q = this.value.trim();
+      
+      if (!q) {
+        // Si el campo está vacío, limpiar todos los campos autocompletados
+        limpiarCamposAutocompletados();
+        return;
+      }
+      
+      autocompletando = true;
+      
+      fetch(`/api/search?query=${encodeURIComponent(q)}`)
+        .then(r => r.json())
+        .then(results => {
+          if (results && results.length > 0) {
+            const item = results[0];
+            
+            // Limpiar primero los campos relacionados
+            if (campoId === 'entrada_ean') {
+              document.getElementById('entrada_sku').value = '';
+              document.getElementById('entrada_nombre').value = '';
+            } else if (campoId === 'entrada_sku') {
+              document.getElementById('entrada_ean').value = '';
+              document.getElementById('entrada_nombre').value = '';
+            } else if (campoId === 'entrada_nombre') {
+              document.getElementById('entrada_ean').value = '';
+              document.getElementById('entrada_sku').value = '';
+            }
+            
+            // Ahora autocompletar con la nueva información
+            if (campoId === 'entrada_ean') {
+              if (item['SKU']) document.getElementById('entrada_sku').value = item['SKU'];
+              if (item['Nombre de producto']) document.getElementById('entrada_nombre').value = item['Nombre de producto'];
+            } else if (campoId === 'entrada_sku') {
+              if (item['EAN']) document.getElementById('entrada_ean').value = item['EAN'];
+              if (item['Nombre de producto']) document.getElementById('entrada_nombre').value = item['Nombre de producto'];
+            } else if (campoId === 'entrada_nombre') {
+              if (item['EAN']) document.getElementById('entrada_ean').value = item['EAN'];
+              if (item['SKU']) document.getElementById('entrada_sku').value = item['SKU'];
+            }
+            
+            // Autocompletar ubicación y cajas
+            if (item['Ubicación 1']) {
+              document.getElementById('entrada_ubicacion').value = item['Ubicación 1'];
+            }
+            if (item['Numero de cajas']) {
+              document.getElementById('entrada_cajas').value = item['Numero de cajas'];
+            }
+            
+          } else {
+            // Si no se encontraron resultados, limpiar todos los campos excepto el actual
+            if (campoId === 'entrada_ean') {
+              document.getElementById('entrada_sku').value = '';
+              document.getElementById('entrada_nombre').value = '';
+            } else if (campoId === 'entrada_sku') {
+              document.getElementById('entrada_ean').value = '';
+              document.getElementById('entrada_nombre').value = '';
+            } else if (campoId === 'entrada_nombre') {
+              document.getElementById('entrada_ean').value = '';
+              document.getElementById('entrada_sku').value = '';
+            }
+            limpiarDatosProducto();
+          }
+        })
+        .catch(err => {
+          console.error('Error en autocompletado:', err);
+          limpiarDatosProducto();
+        })
+        .finally(() => {
+          autocompletando = false;
+        });
+    });
+  }
+  
+  // Configurar autocompletado para los tres campos principales
+  configurarAutocompletado('entrada_ean');
+  configurarAutocompletado('entrada_sku');
+  configurarAutocompletado('entrada_nombre');
+
+  document.getElementById('entradaForm').addEventListener('submit', function(e) {
+    e.preventDefault();
+    const formData = new FormData(this);
+    const data = Object.fromEntries(formData);
+    
+    fetch('/api/entrada', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    })
+    .then(response => response.json())
+    .then(result => {
+      const messageDiv = document.getElementById('entradaMessage');
+      if (result.message && result.message.includes('registrada correctamente')) {
+        messageDiv.innerHTML = `<div class="alert alert-success">${result.message}</div>`;
+        document.getElementById('entradaForm').reset();
+      } else {
+        messageDiv.innerHTML = `<div class="alert alert-danger">Error: ${result.error || result.message || 'Error desconocido'}</div>`;
+      }
+    })
+    .catch(error => {
+      document.getElementById('entradaMessage').innerHTML = `<div class="alert alert-danger">Error: ${error}</div>`;
+    });
+  });
+}
+
+// --- Salida page: solo SKU + Cantidad y autocompleta datos para verificar antes de enviar
+function loadSalidaPage() {
+  const content = document.getElementById('main-content');
+  content.innerHTML = `
+    <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+    <div class="form-container">
+      <h1><i class="fas fa-minus-circle"></i> Registrar Salida de Producto</h1>
+      <form id="salidaForm">
+        <div class="mb-3"><label class="form-label">ID Movimiento</label><input type="text" class="form-control" name="id_movimiento" placeholder="Ingresa el ID del movimiento"></div>
+        <div class="mb-3"><label class="form-label">SKU o EAN</label><input id="salida_sku" type="text" class="form-control" name="sku" required></div>
+        <div class="mb-3"><label class="form-label">Cantidad</label><input id="salida_cantidad" type="number" class="form-control" name="cantidad" required min="1"></div>
+        <div class="mb-3"><label class="form-label">Ubicación (opcional)</label><input id="salida_ubicacion" type="text" class="form-control" name="ubicacion"></div>
+        <div class="mb-3">
+          <label class="form-label">Información del producto (autocompletado)</label>
+          <div id="salida_info" class="p-2 border" style="background:#f9f9f9">Introduce SKU/EAN y pulsa fuera del campo para ver información.</div>
+        </div>
+        <button type="submit" class="btn btn-primary">Registrar Salida</button>
+      </form>
+      <div id="salidaMessage"></div>
+    </div>
+  `;
+  
+  document.getElementById('salida_sku').addEventListener('blur', function(){
+    const query = this.value.trim();
+    if(!query) {
+      document.getElementById('salida_info').innerHTML = 'Introduce SKU/EAN y pulsa fuera del campo para ver información.';
+      return;
+    }
+    
+    fetch(`/api/search?query=${encodeURIComponent(query)}`)
+      .then(r=>r.json())
+      .then(results=>{
+        const info = document.getElementById('salida_info');
+        if(!results || results.length===0){
+          info.innerHTML = `<div class="text-danger">No se encontró el producto.</div>`;
+          return;
+        }
+        
+        // Autocompletar ubicación si hay una única coincidencia
+        if (results.length === 1) {
+          const ubicacionField = document.getElementById('salida_ubicacion');
+          if (!ubicacionField.value.trim() && results[0]['Ubicación 1']) {
+            ubicacionField.value = results[0]['Ubicación 1'];
+          }
+        }
+        
+        // Mostrar información
+        let html = "";
+        results.forEach(it=>{
+          html += `<div style="padding:6px;border-bottom:1px solid #eee">
+            <strong>${it.SKU || ''} — ${it['Nombre de producto'] || ''}</strong><br>
+            EAN: ${it.EAN || ''} | Ubic1: ${it['Ubicación 1'] || ''} (Cant: ${it.Cantidad || 0}) | Ubic2: ${it['Ubicación 2'] || ''} (Cant: ${it['Cantidad.1'] || 0}) | Total: ${it.TOTAL || 0}
+          </div>`;
+        });
+        info.innerHTML = html;
+      })
+      .catch(err => console.error(err));
+  });
+
+  document.getElementById('salidaForm').addEventListener('submit', function(e) {
+    e.preventDefault();
+    const formData = new FormData(this);
+    const data = Object.fromEntries(formData);
+    
+    fetch('/api/salida', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    })
+    .then(response => response.json())
+    .then(result => {
+      const messageDiv = document.getElementById('salidaMessage');
+      if (result.message && result.message.includes('registrada correctamente')) {
+        messageDiv.innerHTML = `<div class="alert alert-success">${result.message}</div>`;
+        document.getElementById('salidaForm').reset();
+        document.getElementById('salida_info').innerHTML = 'Introduce SKU/EAN y pulsa fuera del campo para ver información.';
+      } else {
+        messageDiv.innerHTML = `<div class="alert alert-danger">Error: ${result.error || result.message || 'Error desconocido'}</div>`;
+      }
+    })
+    .catch(error => {
+      document.getElementById('salidaMessage').innerHTML = `<div class="alert alert-danger">Error: ${error}</div>`;
+    });
+  });
+}
+
+// --- Upload Entrada page
+function loadUploadEntradaPage() {
+  const content = document.getElementById('main-content');
+  content.innerHTML = `
+    <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+    <div class="form-container">
+      <h1><i class="fas fa-upload"></i> Cargar Entradas desde Excel</h1>
+      <form id="uploadEntradaForm" enctype="multipart/form-data">
+        <div class="mb-3"><label class="form-label">Seleccionar archivo Excel</label><input type="file" class="form-control" name="file" accept=".xlsx,.xls" required></div>
+        <button type="submit" class="btn btn-primary">Subir y Procesar</button>
+      </form>
+      <div id="uploadEntradaMessage"></div>
+    </div>
+  `;
+  
+  document.getElementById('uploadEntradaForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    const formData = new FormData(this);
+    const messageDiv = document.getElementById('uploadEntradaMessage');
+    messageDiv.innerHTML = '<div class="alert alert-info">Procesando archivo...</div>';
+    
+    fetch('/api/upload-entrada', { method: 'POST', body: formData })
+      .then(r => r.json().then(body => ({status: r.status, body})))
+      .then(result => {
+        if (result.status === 200 || result.status === 207) {
+          let html = `<div class="alert alert-success">${result.body.message}</div>`;
+          if (result.body.errors && result.body.errors.length > 0) {
+            html += `<div class="alert alert-warning mt-3"><h6>Errores:</h6><ul>${result.body.errors.map(e => `<li>${e}</li>`).join('')}</ul></div>`;
+          }
+          messageDiv.innerHTML = html;
+        } else {
+          messageDiv.innerHTML = `<div class="alert alert-danger">Error: ${result.body.error || result.body.message || 'Error desconocido'}</div>`;
+        }
+      })
+      .catch(err => {
+        messageDiv.innerHTML = `<div class="alert alert-danger">Error al cargar: ${err}</div>`;
+      });
+  });
+}
+
+// --- Upload Salida page
+function loadUploadSalidaPage() {
+  const content = document.getElementById('main-content');
+  content.innerHTML = `
+    <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+    <div class="form-container">
+      <h1><i class="fas fa-upload"></i> Cargar Salidas desde Excel</h1>
+      <div class="alert alert-info mb-4">
+        <h5>Formato recomendado para el archivo de salidas</h5>
+        <p><strong>Columnas obligatorias:</strong> SKU (o EAN), Cantidad</p>
+        <p><strong>Columnas útiles:</strong> Ubicación 1</p>
+        <p><strong>Nota:</strong> si no pones Ubicación el sistema intentará tomar stock disponible (primero Ubicación 1 luego Ubicación 2).</p>
+        <p><strong>Ejemplo:</strong></p>
+        <table class="table table-sm table-bordered">
+          <thead><tr><th>SKU</th><th>Cantidad</th><th>Ubicación 1</th></tr></thead>
+          <tbody><tr><td>MC200010</td><td>5</td><td>A 01 01</td></tr></tbody>
+        </table>
+      </div>
+      <form id="uploadSalidaForm" enctype="multipart/form-data">
+        <div class="mb-3"><label class="form-label">Seleccionar archivo Excel</label><input type="file" class="form-control" name="file" accept=".xlsx,.xls" required></div>
+        <button type="submit" class="btn btn-primary">Subir y Procesar</button>
+      </form>
+      <div id="uploadSalidaMessage"></div>
+    </div>
+  `;
+  
+  document.getElementById('uploadSalidaForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    const formData = new FormData(this);
+    const messageDiv = document.getElementById('uploadSalidaMessage');
+    messageDiv.innerHTML = '<div class="alert alert-info">Procesando archivo...</div>';
+    
+    fetch('/api/upload-salida', { method: 'POST', body: formData })
+      .then(r => r.json().then(body => ({status: r.status, body})))
+      .then(result => {
+        if (result.status === 200 || result.status === 207) {
+          let html = `<div class="alert alert-success">${result.body.message}</div>`;
+          if (result.body.errors && result.body.errors.length > 0) {
+            html += `<div class="alert alert-warning mt-3"><h6>Errores:</h6><ul>${result.body.errors.map(e => `<li>${e}</li>`).join('')}</ul></div>`;
+          }
+          messageDiv.innerHTML = html;
+        } else {
+          messageDiv.innerHTML = `<div class="alert alert-danger">Error: ${result.body.error || result.body.message || 'Error desconocido'}</div>`;
+        }
+      })
+      .catch(err => {
+        messageDiv.innerHTML = `<div class="alert alert-danger">Error al procesar el archivo: ${err}</div>`;
+      });
+  });
+}
+
+function loadEstadisticasPage() {
+  const content = document.getElementById('main-content');
+  content.innerHTML = `
+    <button onclick="goHome()" class="btn btn-secondary mb-3"><i class="fas fa-home"></i> Volver al Buscador</button>
+    <h1><i class="fas fa-chart-bar"></i> Estadísticas</h1>
+    <div class="alert alert-info">
+      <p>Esta funcionalidad está en desarrollo. Próximamente podrás ver estadísticas detalladas de tu inventario.</p>
+    </div>
+  `;
+}
+</script>
+</body>
+</html>
